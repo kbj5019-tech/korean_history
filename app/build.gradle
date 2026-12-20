@@ -20,6 +20,9 @@ android {
             storePassword System.getenv("KEYSTORE_PASSWORD") ?: "kioskhelper2026"
             keyAlias System.getenv("KEY_ALIAS") ?: "kiosk"
             keyPassword System.getenv("KEY_PASSWORD") ?: "kioskhelper2026"
+            enableV1Signing false
+            enableV2Signing true
+            enableV3Signing true
         }
     }
 

@@ -7,7 +7,6 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.speech.tts.TextToSpeech;
@@ -84,9 +83,7 @@ public class MainActivity extends AppCompatActivity {
         settings.setSupportZoom(false);
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        }
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         webView.setBackgroundColor(Color.parseColor("#eff4ff"));
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
 
@@ -271,12 +268,8 @@ public class MainActivity extends AppCompatActivity {
                     tts.stop();
                     Bundle params = new Bundle();
                     params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f);
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                        tts.speak(text, TextToSpeech.QUEUE_FLUSH, params,
-                                "kiosk-" + System.currentTimeMillis());
-                    } else {
-                        tts.speak(text, TextToSpeech.QUEUE_FLUSH, params);
-                    }
+                    tts.speak(text, TextToSpeech.QUEUE_FLUSH, params,
+                            "kiosk-" + System.currentTimeMillis());
                 } catch (Exception ignored) {
                 }
             }

@@ -6,3 +6,6 @@ local.properties
 *.iml
 .idea/
 .DS_Store
+build_local.log
+lint_local.log
+verify_extract/

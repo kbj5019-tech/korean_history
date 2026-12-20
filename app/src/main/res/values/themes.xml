@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.KioskHelper" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="colorPrimary">#0b46c8</item>
+        <item name="colorPrimaryDark">#08338f</item>
+        <item name="colorAccent">#0b46c8</item>
+        <item name="android:windowBackground">#eff4ff</item>
+        <item name="android:statusBarColor">#0b46c8</item>
+    </style>
+</resources>

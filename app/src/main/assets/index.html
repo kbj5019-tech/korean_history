@@ -1,0 +1,1437 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light" />
+<link rel="icon" href="data:," />
+<title>어르신 키오스크 도우미</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/tesseract.min.js"></script>
+<style>
+  :root{
+    --bg:#eff4ff; --card:#ffffff; --ink:#0d1220; --muted:#33405a;
+    --blue:#0b46c8; --blue-dark:#08338f; --soft:#e1ebff;
+    --yellow:#ffe24a; --yellow-ink:#1c1500;
+    --red:#d90429; --green:#067647; --line:#aebcd8;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;
+    font-size:20px; line-height:1.45;
+    padding-bottom:max(env(safe-area-inset-bottom,0px), 10px);
+  }
+  main{max-width:860px; margin:0 auto; padding:8px 10px 14px}
+  button{font:inherit; cursor:pointer; border-radius:14px; border:2px solid var(--line);
+    background:var(--card); color:var(--ink); min-height:56px; padding:8px 14px; font-weight:800}
+  button:active{transform:translateY(1px)}
+  button:disabled{opacity:.4; cursor:not-allowed}
+  button:focus-visible{outline:4px solid #ff8a00; outline-offset:2px}
+  .hidden{display:none !important}
+  .muted{color:var(--muted)}
+
+  .app-title{font-size:clamp(20px,5.4vw,27px); line-height:1.2; margin:0 2px 6px; font-weight:900; letter-spacing:-.01em}
+
+  /* 소리 설정 (큰 버튼 2개만) */
+  .sound-bar{display:grid; grid-template-columns:1.05fr 1fr; gap:8px; margin-bottom:6px; align-items:stretch}
+  .snd-btn{height:100%; min-height:68px; padding:4px 6px; font-size:clamp(16px,4.25vw,20px); font-weight:900;
+    border:3px solid var(--ink); background:#fff; color:var(--ink); border-radius:14px; line-height:1.15; white-space:nowrap; letter-spacing:-.02em}
+  .snd-btn.on{background:var(--ink); color:var(--yellow)}
+  .rate-wrap{display:flex; flex-direction:column; gap:2px; min-width:0}
+  .rate-title{font-size:13.5px; line-height:1.15; font-weight:800; color:var(--muted); text-align:center}
+  .rate-btns{display:grid; grid-template-columns:1fr 1fr; gap:6px; flex:1}
+  .rate-btn{min-height:52px; padding:2px; font-size:clamp(15.5px,4vw,19px); font-weight:900; border:3px solid var(--line);
+    background:#fff; border-radius:12px; color:var(--ink); white-space:nowrap}
+  .rate-btn[aria-pressed="true"]{background:var(--blue); border-color:var(--blue); color:#fff}
+
+  /* 모드 탭 2개 */
+  .tabs{display:flex; gap:8px; margin-bottom:6px}
+  .tabs button{flex:1; min-height:56px; padding:4px 4px; font-size:clamp(16.5px,4.4vw,21px); font-weight:900;
+    border:3px solid var(--line); background:#fff; border-radius:14px; white-space:nowrap; letter-spacing:-.02em}
+  .tabs button[aria-selected="true"]{background:var(--blue); border-color:var(--blue); color:#fff}
+
+  /* 카메라 무대 */
+  .stage-box{position:relative; width:100%; height:28vh; height:28dvh; min-height:220px; max-height:340px; background:#05070c;
+    border-radius:18px; overflow:hidden; border:3px solid var(--ink)}
+  @media (min-width:700px){ .stage-box{height:min(37vh,400px); height:min(37dvh,400px); max-height:400px} }
+  /* 영상은 실제로 재생되기 시작할 때만 보여 줍니다 (안드로이드 웹뷰의 재생 삼각형 방지) */
+  .stage-box video{position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#000;
+    opacity:0; transition:opacity .15s ease; z-index:2}
+  .stage-box video.playing{opacity:1}
+  .stage-box img.cam-photo{position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#000; z-index:1}
+  .overlay{position:absolute; inset:0; pointer-events:none; z-index:4}
+  .marker{position:absolute; border:4px solid var(--red); border-radius:12px;
+    background:rgba(255,228,92,.22); box-shadow:0 0 0 2px #fff inset}
+  .marker .num{position:absolute; top:-20px; left:-14px; width:40px; height:40px; border-radius:50%;
+    background:var(--red); color:#fff; font-size:24px; font-weight:900; display:flex; align-items:center; justify-content:center;
+    border:3px solid #fff}
+  .marker .lab{position:absolute; left:50%; transform:translateX(-50%); bottom:-16px; white-space:nowrap;
+    background:var(--red); color:#fff; font-size:17px; font-weight:800; padding:1px 10px; border-radius:999px; border:2px solid #fff}
+  .aim-guide{position:absolute; inset:6% 5%; border:4px dashed rgba(255,228,92,.95); border-radius:16px;
+    pointer-events:none; z-index:3}
+  .aim-guide span{position:absolute; top:-17px; left:50%; transform:translateX(-50%); white-space:nowrap;
+    background:var(--yellow); color:#191300; font-size:16px; font-weight:900; padding:1px 12px; border-radius:999px; border:2px solid #191300}
+  .cam-chip{position:absolute; left:8px; bottom:8px; z-index:6; display:flex; align-items:center; gap:8px;
+    background:rgba(0,0,0,.75); color:#fff; font-size:15px; font-weight:700; border-radius:999px;
+    padding:5px 12px; max-width:calc(100% - 16px); line-height:1.3}
+  .dot{width:14px; height:14px; border-radius:50%; background:#9aa5b8; flex:none}
+  .dot.live{background:#3ddc97}
+  .dot.busy{background:#ffb020; animation:pulse 1s infinite alternate}
+  @keyframes pulse{from{opacity:.35} to{opacity:1}}
+  @media (prefers-reduced-motion: reduce){ .dot.busy{animation:none} button:active{transform:none} }
+  .stage-empty{position:absolute; inset:0; display:flex; flex-direction:column; gap:6px; align-items:center; justify-content:center;
+    color:#fff; text-align:center; padding:16px; font-weight:800; background:rgba(0,0,0,.6); z-index:5}
+  .stage-empty .empty-cam-icon{font-size:40px; line-height:1}
+  #camEmptyTitle{font-size:clamp(20px,5.2vw,26px); font-weight:900}
+  #camEmptySub{font-size:clamp(15.5px,4vw,18px); font-weight:600; line-height:1.35; max-width:94%; word-break:keep-all}
+  #camEmpty.has-photo{gap:3px; padding:8px 10px 34px}
+  #camEmpty.has-photo .empty-cam-icon{display:none}
+  #camEmpty.has-photo #camEmptyTitle{font-size:clamp(17px,4.5vw,22px); line-height:1.25}
+  #camEmpty.has-photo #camEmptySub{font-size:clamp(13px,3.4vw,15.5px); line-height:1.3}
+  #camPhotoBtn{display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:54px;
+    max-width:94%; padding:6px 14px; margin-top:2px; font-size:clamp(16px,4.3vw,20px); font-weight:900;
+    border:3px solid #fff; border-radius:14px; background:var(--blue); color:#fff;
+    white-space:nowrap; letter-spacing:-.02em}
+  #camPhotoBtn:active{transform:translateY(1px)}
+
+  .cam-controls{display:grid; gap:8px; margin-top:8px; grid-template-columns:1fr 1fr;
+    grid-template-areas:"start stop" "analyze analyze"}
+  @media (min-width:700px){ .cam-controls{grid-template-columns:1fr 1fr 1.7fr; grid-template-areas:"start stop analyze"} }
+  .cam-controls button{min-height:54px; font-size:clamp(17px,4.5vw,21px); font-weight:900; padding:4px 6px;
+    border-width:3px; border-radius:14px; white-space:nowrap; letter-spacing:-.02em}
+  #camStartBtn{grid-area:start; background:var(--green); border-color:var(--green); color:#fff}
+  #camStopBtn{grid-area:stop; background:#fff; border-color:var(--ink); color:var(--ink)}
+  #camAnalyzeBtn{grid-area:analyze; background:var(--blue); border-color:var(--blue); color:#fff;
+    min-height:60px; font-size:clamp(18px,4.8vw,23px)}
+
+  /* 노란 안내 카드 */
+  .guide{background:var(--yellow); color:var(--yellow-ink); border:3px solid var(--yellow-ink);
+    border-radius:18px; padding:9px 12px 11px; margin:8px 0 6px}
+  .guide-top{display:flex; align-items:center; justify-content:space-between; gap:8px}
+  .stage-label{font-size:clamp(17px,4.6vw,21px); font-weight:900}
+  .step-count{font-size:clamp(15px,4vw,18px); font-weight:900; background:var(--yellow-ink); color:var(--yellow);
+    border-radius:999px; padding:1px 11px; white-space:nowrap}
+  .steps{display:flex; gap:4px; margin:5px 0 4px}
+  .step-seg{flex:1; height:9px; border-radius:5px; background:rgba(255,255,255,.62); border:2px solid var(--yellow-ink)}
+  .step-seg.done{background:var(--green)}
+  .step-seg.current{background:var(--blue)}
+  .guide-text{font-size:clamp(23px,6.2vw,36px); font-weight:900; line-height:1.27; margin:2px 0 0; word-break:keep-all; letter-spacing:-.01em}
+  .guide-sub{font-size:clamp(15.5px,4.1vw,19px); font-weight:700; line-height:1.36; margin:3px 0 0; word-break:keep-all}
+  .industry-line{font-size:clamp(15.5px,4vw,18px); font-weight:800; margin:5px 0 0}
+  .access-hint{font-size:clamp(15px,3.9vw,17.5px); font-weight:800; margin:6px 0 0; background:#fff; color:#10131a;
+    border:2px solid #10131a; border-radius:12px; padding:6px 10px; word-break:keep-all}
+  .guide-row{display:grid; grid-template-columns:1.25fr 1fr 1fr; gap:8px; margin-top:8px}
+  .guide-row button{min-height:56px; font-size:clamp(17px,4.5vw,21px); font-weight:900; padding:2px 2px;
+    border:3px solid var(--ink); border-radius:12px; background:#fff; color:var(--ink); white-space:nowrap; letter-spacing:-.02em}
+  .guide-row button.speak{background:var(--ink); color:var(--yellow)}
+
+  /* 혼자 연습하기: 가상 키오스크 */
+  .kiosk{border:4px solid var(--ink); border-radius:22px; overflow:hidden; background:#fff; color:#10131a}
+  .kiosk-head{background:#10131a; color:#fff; padding:12px 16px; font-size:20px; font-weight:800;
+    display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap}
+  .kiosk-head .practice{background:var(--yellow); color:#191300; border-radius:999px; padding:0 12px; font-size:16px; font-weight:900}
+  .kiosk-body{padding:14px 14px 18px; min-height:0}
+  .kiosk-body h3{font-size:clamp(24px,6vw,30px); margin:0 0 16px; text-align:center; word-break:keep-all}
+  .kiosk-grid{display:grid; grid-template-columns:1fr 1fr; gap:12px}
+  .k-btn{position:relative; background:#fff; color:#10131a; border:3px solid #10131a; border-radius:18px;
+    min-height:104px; font-size:clamp(20px,5.2vw,25px); font-weight:900; padding:16px 8px; line-height:1.25; white-space:normal}
+  .k-btn small{display:block; font-size:clamp(16px,4.2vw,19px); font-weight:800; color:#0b4fd6; margin-top:5px}
+  .k-btn.wide{grid-column:1/-1; min-height:80px; background:#0b4fd6; color:#fff; border-color:#0b4fd6}
+  .k-btn.wide small{color:#dbe7ff}
+  .k-btn .num, .k-row .num{position:absolute; top:-16px; left:-10px; width:42px; height:42px; border-radius:50%;
+    background:var(--red); color:#fff; font-size:25px; font-weight:900; display:flex; align-items:center; justify-content:center;
+    border:3px solid #fff; z-index:2; line-height:1}
+  .k-row .num{top:-12px; left:-8px; width:38px; height:38px; font-size:22px}
+  .k-row{display:flex; align-items:center; justify-content:center; gap:18px; margin:10px 0 22px}
+  .k-row .qty{font-size:44px; font-weight:900; min-width:70px; text-align:center}
+  .k-row button{width:76px; height:76px; min-height:0; border-radius:50%; font-size:36px; background:#fff; color:#10131a;
+    border:3px solid #10131a; position:relative; padding:0; line-height:1}
+  .k-list{font-size:22px; margin:0 auto 20px; max-width:440px}
+  .k-list div{display:flex; justify-content:space-between; gap:14px; padding:10px 2px; border-bottom:2px dashed #c3cbdb}
+  .k-list .total{font-weight:900; font-size:25px; border-bottom:none}
+  .k-done{text-align:center}
+  .k-done .order-no{font-size:76px; font-weight:900; color:#0b4fd6; line-height:1.1}
+  .k-card-slot{margin:8px auto 22px; max-width:380px; border:4px dashed #10131a; border-radius:16px;
+    padding:24px 14px; text-align:center; font-size:22px; font-weight:800; background:#f4f6fb}
+  #demoRestartBtn{width:100%; margin-top:10px; min-height:58px; font-size:20px; font-weight:900; border:3px solid var(--ink); background:#fff}
+
+  .caution{margin:7px 2px 0; text-align:center; font-size:clamp(14.5px,3.9vw,17px); font-weight:800; color:var(--muted); word-break:keep-all}
+</style>
+</head>
+<body>
+<main>
+  <h1 class="app-title">👵 어르신 키오스크 주문 도우미</h1>
+
+  <!-- 소리 설정: 큰 버튼 2개만 -->
+  <div class="sound-bar" role="group" aria-label="소리 설정">
+    <button type="button" class="snd-btn on" id="voiceToggleBtn" aria-pressed="true">🔊 음성 안내: 켜짐</button>
+    <div class="rate-wrap">
+      <span class="rate-title" id="rateTitle">말 속도</span>
+      <div class="rate-btns" role="group" aria-labelledby="rateTitle">
+        <button type="button" class="rate-btn" id="rateSlowBtn" data-rate="slow" aria-pressed="true">천천히</button>
+        <button type="button" class="rate-btn" id="rateNormalBtn" data-rate="normal" aria-pressed="false">보통</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 탭 2개: 카메라 주문 안내(기본) · 혼자 연습하기 -->
+  <div class="tabs" role="tablist" aria-label="사용 방법 고르기">
+    <button type="button" role="tab" id="tab-camera" aria-selected="true" aria-controls="panel-camera" data-mode="camera">📷 카메라 주문 안내</button>
+    <button type="button" role="tab" id="tab-demo" aria-selected="false" aria-controls="panel-demo" data-mode="demo">🧪 혼자 연습하기</button>
+  </div>
+
+  <!-- 카메라 주문 안내 -->
+  <section id="panel-camera" role="tabpanel" aria-labelledby="tab-camera" aria-label="카메라로 키오스크 비추기">
+    <div class="stage-box" id="camBox">
+      <video id="camVideo" playsinline webkit-playsinline muted autoplay poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
+      <img id="camPhotoPreview" class="cam-photo hidden" alt="찍은 사진" />
+      <div class="aim-guide" id="aimGuide"><span>키오스크 화면을 이 안에 맞추세요</span></div>
+      <div class="overlay" id="camOverlay"></div>
+      <div class="cam-chip"><span class="dot" id="camDot"></span><span id="camStatus">카메라를 켜는 중이에요…</span></div>
+      <div class="stage-empty" id="camEmpty">
+        <div class="empty-cam-icon" aria-hidden="true">📷</div>
+        <div id="camEmptyTitle">카메라를 켜는 중이에요</div>
+        <div id="camEmptySub">잠시만 기다려 주세요. 처음에는 허락을 묻는 창이 나올 수 있어요.</div>
+        <button type="button" id="camPhotoBtn" class="hidden">📸 사진 찍어 안내받기</button>
+      </div>
+    </div>
+    <input type="file" id="camPhotoInput" class="hidden" accept="image/*" capture="environment" aria-hidden="true" tabindex="-1" />
+    <div class="cam-controls">
+      <button type="button" id="camStartBtn">📷 카메라 켜기</button>
+      <button type="button" id="camStopBtn" disabled>📷 끄기</button>
+      <button type="button" id="camAnalyzeBtn" disabled>🔍 지금 화면 안내받기</button>
+    </div>
+  </section>
+
+  <!-- 현재 단계 안내 카드 (카메라·연습 공통, 항상 보임) -->
+  <section class="guide" id="guideCard" aria-live="polite">
+    <div class="guide-top">
+      <span class="stage-label" id="stageLabel">1단계 · 매장 / 포장</span>
+      <span class="step-count" id="stepCount">1 / 8</span>
+    </div>
+    <div class="steps" id="steps" role="progressbar" aria-label="진행 단계" aria-valuemin="1" aria-valuemax="8" aria-valuenow="1"></div>
+    <div class="guide-text" id="guideText">화면에서 매장에서 드실건지, 포장할건지 고르세요</div>
+    <p class="guide-sub" id="guideSub">여기서 드시면 “매장”, 가져가시면 “포장”을 눌러 주세요.</p>
+    <p class="industry-line hidden" id="industryLine"></p>
+    <p class="access-hint hidden" id="accessHint"></p>
+    <div class="guide-row">
+      <button type="button" class="speak" id="speakBtn">🔊 다시 듣기</button>
+      <button type="button" id="prevStageBtn">◀ 이전</button>
+      <button type="button" id="nextStageBtn">다음 ▶</button>
+    </div>
+  </section>
+
+  <!-- 혼자 연습하기: 가상 키오스크 6단계 -->
+  <section class="panel hidden" id="panel-demo" role="tabpanel" aria-labelledby="tab-demo">
+    <div class="kiosk" id="demoKiosk"></div>
+    <button type="button" id="demoRestartBtn">↺ 처음부터 다시 연습</button>
+  </section>
+
+  <p class="caution">💳 카드 투입은 직접 하시고, 비밀번호·주민번호 화면은 가려 주세요.</p>
+</main>
+
+<script>
+"use strict";
+/* ================= 순수 로직 (테스트 가능) ================= */
+// === PURE LOGIC START ===
+var STAGE_ORDER = ["start","place","menu","quantity","cart","confirm","payMethod","card","done"];
+var STAGES = {
+  start:    { label:"주문 시작", short:"시작",
+              guide:"키오스크 화면을 눌러 주문을 시작하세요",
+              sub:"화면 아무 곳이나 한 번 눌러 주세요.",
+              detect:[["주문시작",6],["화면을터치",6],["터치해주세요",5],["시작하기",4],["주문하시려면",4]],
+              targets:["주문시작","시작하기","터치"] },
+  place:    { label:"매장 / 포장", short:"매장·포장",
+              guide:"화면에서 매장에서 드실건지, 포장할건지 고르세요",
+              sub:"여기서 드시면 “매장”, 가져가시면 “포장”을 눌러 주세요.",
+              detect:[["매장",3],["포장",3],["드시고가시",4],["가져가시",4],["테이크아웃",4],["매장에서",2],["포장하기",2]],
+              targets:["매장","포장","드시고","가져가","테이크아웃"] },
+  menu:     { label:"메뉴 선택", short:"메뉴",
+              guide:"화면에서 메뉴를 고르세요",
+              sub:"먹고 싶은 메뉴를 하나 눌러 주세요. 번호는 메뉴 후보 표시예요.",
+              detect:[["메뉴선택",6],["메뉴를선택",6],["추천메뉴",4],["인기메뉴",4],["카테고리",3],["전체메뉴",4],["메뉴",2]],
+              targets:[] },
+  quantity: { label:"옵션 / 수량", short:"수량",
+              guide:"수량을 고른 뒤, 담기나 선택 완료 버튼을 누르세요",
+              sub:"+ 버튼은 하나 더, − 버튼은 하나 덜 담는 버튼이에요.",
+              detect:[["수량",4],["옵션선택",5],["선택완료",4],["담기",3],["사이즈",3],["추가선택",3],["옵션",2]],
+              targets:["수량","+","-","담기","선택완료","확인"] },
+  cart:     { label:"장바구니 / 주문하기", short:"주문하기",
+              guide:"담은 메뉴를 확인하고, 주문하기 버튼을 누르세요",
+              sub:"더 시킬 메뉴가 있으면 메뉴 화면으로 돌아가도 돼요.",
+              detect:[["장바구니에담긴",7],["담긴메뉴",6],["장바구니",3],["주문하기",3],["총금액",2]],
+              targets:["주문하기","결제하기","장바구니"] },
+  confirm:  { label:"주문 확인", short:"주문확인",
+              guide:"주문 내용이 맞는지 확인하고, 결제하기 버튼을 누르세요",
+              sub:"메뉴와 금액이 맞는지 천천히 살펴보세요.",
+              detect:[["주문확인",7],["주문내역",5],["결제하기",3],["총결제금액",4],["맞습니까",3]],
+              targets:["결제하기","주문확인","확인"] },
+  payMethod:{ label:"결제 수단", short:"결제수단",
+              guide:"결제 수단을 고르세요. 보통은 카드 결제를 누르세요",
+              sub:"카드로 내시면 “카드 결제”를 눌러 주세요.",
+              detect:[["결제수단",7],["결제방법",6],["간편결제",4],["카드결제",3],["현금결제",3],["삼성페이",3],["카카오페이",3]],
+              targets:["카드결제","카드","현금","간편결제","삼성페이","카카오페이"] },
+  card:     { label:"카드 결제", short:"카드결제",
+              guide:"카드를 투입구에 넣어주세요. 어려우면 직원을 불러주세요",
+              sub:"비밀번호는 이 프로그램에 입력하지 마세요. 끝나면 카드를 꼭 챙기세요.",
+              detect:[["카드를넣어",7],["카드를투입",7],["카드삽입",7],["투입구",5],["리더기",4],["승인중",5],["결제중",4],["카드를꽂아",7]],
+              targets:["투입","삽입","카드"] },
+  done:     { label:"주문 완료", short:"완료",
+              guide:"주문이 완료됐어요. 화면의 주문번호를 확인하세요",
+              sub:"주문번호가 불리면 음식을 받아 가세요. 영수증도 챙기세요.",
+              detect:[["주문완료",8],["주문번호",7],["대기번호",7],["접수번호",6],["결제완료",5],["감사합니다",2]],
+              targets:["주문번호","대기번호","접수번호","확인"] }
+};
+
+/* ================= 내장 키오스크 문구 사전 (KIOSK_KB) =================
+   국내 키오스크 UI 문구·패턴 조사(2026-12-20)를 데이터로만 저장한 것.
+   저작권 있는 이미지·로고는 포함하지 않는다. */
+const KIOSK_KB = {
+  version: "2026-12-20.1",
+  industries: {
+    cafe: { label:"카페", keywordStage:"menu", optionStage:"quantity",
+      flow:["start","place","menu","quantity","cart","confirm","payMethod","card","done"],
+      keywords:["커피","음료","디저트","베이커리","에스프레소","아메리카노","라떼","스무디","에이드","차","케이크","쿠키","샌드위치"],
+      optionWords:["hot","ice","따뜻한","차가운","뜨거운","시원한","사이즈","보통","라지","스몰","미디엄","샷추가","샷","시럽","연하게","진하게","디카페인","얼음적게","얼음많이","얼음","휘핑","텀블러","적립","쿠폰","건너뛰기","당도","덜달게","우유변경","두유"] },
+    burger: { label:"패스트푸드·버거", keywordStage:"menu", optionStage:"quantity",
+      flow:["start","place","menu","quantity","cart","confirm","payMethod","card","done"],
+      keywords:["버거","햄버거","치킨버거","사이드","감자튀김","콜라","너겟","치킨","세트메뉴","단품메뉴","디저트","음료","추천메뉴","신메뉴"],
+      optionWords:["세트","단품","사이드변경","음료변경","토핑","토핑추가","소스","양파빼기","피클빼기","치즈추가","베이컨추가","라지세트","업그레이드","선택안함","그대로"] },
+    snack_korean: { label:"분식·한식", keywordStage:"menu", optionStage:"quantity",
+      flow:["start","place","menu","quantity","cart","confirm","payMethod","card","done"],
+      keywords:["떡볶이","김밥","라면","순대","튀김","국밥","찌개","비빔밥","덮밥","냉면","칼국수","돈가스","제육","불고기","된장","김치찌개","순두부","갈비탕","설렁탕","분식","식사류","면류"],
+      optionWords:["맵기","순한맛","보통맛","매운맛","곱빼기","공기밥","밥추가","계란추가","치즈추가","사리추가","반찬추가","덜맵게","맵게"] },
+    bakery: { label:"베이커리", keywordStage:"menu", optionStage:"quantity",
+      flow:["start","place","menu","quantity","cart","confirm","payMethod","card","done"],
+      keywords:["빵","케이크","소금빵","크루아상","샌드위치","도넛","마카롱","타르트","식빵","단팥빵","크림빵","베이글","머핀","파이","조각케이크","홀케이크"],
+      optionWords:["선물포장","포장","데워주세요","데우기","초","촛불","메시지카드","쇼핑백","봉투","보냉팩","조각","컷팅"] },
+    cinema: { label:"영화관", keywordStage:"menu", optionStage:"quantity",
+      flow:["start","menu","quantity","confirm","payMethod","card","done"],
+      keywords:["예매","영화시간표","상영시간","상영중","영화","티켓","예매티켓출력","판매번호","예매번호","발권","팝콘","콤보","상영관"],
+      optionWords:["인원","좌석","좌석배치도","성인","청소년","어린이","경로","우대","조조","심야","스크린","좌석선택","인원선택"] },
+    hospital: { label:"병원", keywordStage:"start", optionStage:"confirm",
+      flow:["start","menu","confirm","payMethod","card","done"],
+      keywords:["접수","수납","진료접수","진료비수납","초진","재진","진료과","내과","정형외과","이비인후과","안과","피부과","소아과","원무과","예약확인","본인확인"],
+      optionWords:["처방전","증명서발급","진료확인서","영수증","세부내역서","본인부담금","진찰료","검사료","일시불","할부"] },
+    public: { label:"공공·무인민원", keywordStage:"start", optionStage:"confirm",
+      flow:["start","menu","confirm","payMethod","card","done"],
+      keywords:["증명서","주민등록등본","주민등록초본","등본","초본","가족관계증명서","기본증명서","지문인식","본인확인","무인민원","민원발급","발급"],
+      optionWords:["수수료","발급부수","부수","용도","수령방법","지문","인증"] }
+  },
+  // 단계별 키워드·동의어 [문구, 가중치] — dine=place, option=quantity, paymethod=payMethod, cardpay=card
+  stageKeywords: {
+    start: [["주문시작",6],["화면을터치",6],["터치해주세요",5],["터치하여시작",6],["시작하기",4],["주문하시려면",4],["화면을눌러",4],["접수",2],["수납",2],["예매",2],["발권",2],["증명서발급",2],["언어선택",2],["english",1]],
+    place: [["매장식사",6],["매장에서먹기",6],["드시고가기",6],["먹고가기",6],["매장",3],["포장하기",5],["가져가기",6],["테이크아웃",5],["포장",3],["드시겠어요",4],["어디에서드",4],["takeout",4],["dinein",4]],
+    menu: [["메뉴선택",6],["메뉴를선택",6],["메뉴를골라",6],["추천메뉴",4],["인기메뉴",4],["전체메뉴",4],["카테고리",3],["신메뉴",3],["베스트",2],["메뉴",2],["품절",2],["soldout",2]],
+    quantity: [["옵션선택",6],["옵션을선택",6],["수량선택",6],["수량",4],["선택완료",4],["필수선택",4],["필수",2],["선택안함",3],["기본",1],["추가",2],["변경",2],["삭제",1],["옵션",2],["담기",2],["사이즈",3],["세트",2],["단품",2],["인원선택",3],["좌석선택",3],["인원",2],["좌석",2]],
+    cart: [["장바구니에담긴",7],["담긴메뉴",6],["장바구니담기",6],["주문담기",5],["장바구니",3],["더담기",4],["주문하기",3],["결제하기",2],["총금액",2],["담기",3],["선택한메뉴",4],["주문목록",4]],
+    confirm: [["주문확인",7],["주문내역",5],["주문내용",5],["총결제금액",5],["결제금액",4],["결제하기",3],["총금액",2],["적립",2],["쿠폰",2],["건너뛰기",3],["적립안함",4],["필요없어요",3],["맞습니까",3],["확인해주세요",3],["포인트",2],["멤버십",2]],
+    payMethod: [["결제수단",7],["결제방법",6],["결제수단을선택",7],["간편결제",4],["카드결제",4],["신용카드",4],["체크카드",4],["신용체크카드",5],["현금결제",4],["현금",3],["삼성페이",4],["카카오페이",4],["네이버페이",4],["페이코",3],["일시불",3],["할부",3],["쿠폰사용",3],["바코드",2],["상품권",3],["모바일상품권",3],["qr결제",3]],
+    card: [["카드를넣어주세요",8],["카드를넣어",7],["카드를투입",7],["카드삽입",7],["카드를꽂아",7],["카드를빼주세요",7],["카드를제거",6],["투입구",5],["ic칩",4],["리더기",4],["승인중",5],["결제중",4],["처리중",3],["기다려주세요",2],["카드를대주세요",6],["태그해주세요",4]],
+    done: [["주문완료",8],["결제완료",6],["주문번호",7],["대기번호",7],["접수번호",6],["영수증출력",5],["준비중",3],["준비완료",5],["진동벨",4],["감사합니다",2],["발권완료",6],["티켓출력",5],["접수완료",6],["이용해주셔서",3]]
+  },
+  // 누를 버튼 후보 문구 (앞쪽일수록 먼저 표시)
+  stageTargets: {
+    start:["주문시작","시작하기","터치","접수","수납","예매","발권"],
+    place:["매장","드시고","먹고가기","포장","가져가기","테이크아웃"],
+    menu:[],
+    quantity:["+","-","담기","선택완료","확인","수량"],
+    cart:["주문하기","결제하기","장바구니","더담기"],
+    confirm:["결제하기","건너뛰기","적립안함","주문확인","확인"],
+    payMethod:["카드결제","신용카드","체크카드","카드","현금","간편결제","삼성페이","카카오페이","네이버페이","일시불"],
+    card:["투입","삽입","카드"],
+    done:["주문번호","대기번호","접수번호","확인"]
+  },
+  // OCR 오인식 변형 사전: 바른 문구 -> 잘못 읽히는 형태들
+  ocrVariants: {
+    "포장":["포잠","포정","포짱"], "매장":["매잠","매정","매짱"],
+    "결제":["결재","겔제","결쩨"], "장바구니":["장바구너","장바구리","장바구니이"],
+    "수량":["수랑","수럄"], "주문":["주믄","주문하기이","주믄하기"],
+    "담기":["담거","담끼"], "영수증":["영수중","영수즘"],
+    "취소":["취쇼","취소하기이"], "확인":["확민","확임"],
+    "메뉴":["메누","메뉴우"], "옵션":["옵선","옵션선택이"],
+    "적립":["적림","적립하기이"], "품절":["품졀","품절이"],
+    "좌석":["좌섴","좌석이"], "접수":["접슈","접수하기이"],
+    "수납":["수남","수납하기이"], "지문":["지믄"],
+    "쿠폰":["쿠퐁"], "할부":["할뿌"], "일시불":["일시뷸"],
+    "테이크아웃":["테이크아옷"], "건너뛰기":["건너뛰거"],
+    "대기번호":["대기번효"], "주문번호":["주문번효"],
+    "증명서":["증명셔"], "처방전":["처방젼"]
+  },
+  // 접근성·도움 버튼 문구 (화면 모서리·맨 아래 줄에 있는 경향)
+  accessibilityWords:["큰글씨","글자확대","화면확대","크게보기","고대비","음성안내","음성지원","낮은화면","화면낮추기","직원호출","직원부르기","도움요청","처음으로","언어","english"],
+  // 전형적 레이아웃 위치 힌트와 가중치
+  positionHints: {
+    categoryTabs:{ zones:["top","left"], weight:1.5, stages:["menu"], note:"카테고리 탭은 상단 또는 좌측" },
+    menuGrid:{ zones:["center"], weight:1, stages:["menu"], note:"메뉴 그리드는 중앙" },
+    cartPayButton:{ zones:["bottom","bottom-right"], weight:1.5, stages:["cart","confirm"], note:"장바구니·결제 버튼은 하단" },
+    backCancel:{ zones:["bottom-left"], weight:1, stages:["menu","quantity","cart"], note:"이전/취소는 하단 좌측" },
+    nextPay:{ zones:["bottom-right"], weight:1.5, stages:["confirm","payMethod"], note:"다음/결제는 하단 우측" },
+    accessibility:{ zones:["corner","bottom"], weight:1, stages:[], note:"언어/접근성 버튼은 모서리·하단줄" }
+  },
+  stageZones: {
+    start:["center","bottom"], place:["center"], menu:["top","left","center"],
+    quantity:["center","bottom"], cart:["bottom","bottom-right"],
+    confirm:["bottom","bottom-right"], payMethod:["center","bottom"],
+    card:["bottom","center"], done:["center","top"]
+  },
+  // 단계 전이 규칙: 이전 단계에서 자연스럽게 이어지는 다음 단계
+  transitions: {
+    start:["place","menu"], place:["menu"], menu:["quantity","cart"],
+    quantity:["menu","cart","confirm"], cart:["confirm","payMethod","menu"],
+    confirm:["payMethod"], payMethod:["card","done"], card:["done"],
+    done:["start","place"]
+  }
+};
+
+function kbStats(){
+  var industryCount = Object.keys(KIOSK_KB.industries).length;
+  var keywordCount = 0, variantCount = 0;
+  Object.keys(KIOSK_KB.industries).forEach(function(k){
+    keywordCount += KIOSK_KB.industries[k].keywords.length + KIOSK_KB.industries[k].optionWords.length;
+  });
+  Object.keys(KIOSK_KB.stageKeywords).forEach(function(k){ keywordCount += KIOSK_KB.stageKeywords[k].length; });
+  keywordCount += KIOSK_KB.accessibilityWords.length;
+  Object.keys(KIOSK_KB.ocrVariants).forEach(function(k){ variantCount += KIOSK_KB.ocrVariants[k].length; });
+  return { industries:industryCount, keywords:keywordCount, variants:variantCount,
+           total:keywordCount + variantCount, version:KIOSK_KB.version };
+}
+
+function normalizeText(s){
+  return String(s == null ? "" : s).replace(/[\s·・.,!?~'"“”‘’()\[\]{}:;|/\\_-]+/g,"").toLowerCase();
+}
+
+// OCR 오인식 변형을 바른 문구로 되돌린 정규화 텍스트 (예: 포잠 -> 포장)
+var KB_VARIANT_PAIRS = [];
+Object.keys(KIOSK_KB.ocrVariants).forEach(function(canon){
+  KIOSK_KB.ocrVariants[canon].forEach(function(v){
+    KB_VARIANT_PAIRS.push([normalizeText(v), normalizeText(canon)]);
+  });
+});
+KB_VARIANT_PAIRS.sort(function(a,b){ return b[0].length - a[0].length; });
+function variantNormalizeText(s){
+  var norm = normalizeText(s);
+  KB_VARIANT_PAIRS.forEach(function(pair){
+    if (pair[0] && norm.indexOf(pair[0]) !== -1) norm = norm.split(pair[0]).join(pair[1]);
+  });
+  return norm;
+}
+
+function wordZone(word, srcW, srcH){
+  if (!word || !word.bbox || !srcW || !srcH) return null;
+  var cx = ((word.bbox.x0 + word.bbox.x1) / 2) / srcW;
+  var cy = ((word.bbox.y0 + word.bbox.y1) / 2) / srcH;
+  var zones = [];
+  if (cy < 0.22) zones.push("top");
+  if (cy > 0.72) zones.push("bottom");
+  if (cx < 0.25) zones.push("left");
+  if (cx > 0.75) zones.push("right");
+  if (cy > 0.72 && cx < 0.35) zones.push("bottom-left");
+  if (cy > 0.72 && cx > 0.65) zones.push("bottom-right");
+  if (cx >= 0.2 && cx <= 0.8 && cy >= 0.2 && cy <= 0.8) zones.push("center");
+  if ((cx < 0.2 || cx > 0.8) && (cy < 0.18 || cy > 0.82)) zones.push("corner");
+  return zones;
+}
+
+function detectIndustry(norm){
+  var best = null, bestScore = 0, detail = {};
+  Object.keys(KIOSK_KB.industries).forEach(function(id){
+    var p = KIOSK_KB.industries[id];
+    var kw = 0, opt = 0;
+    p.keywords.forEach(function(w){
+      if (norm.indexOf(normalizeText(w)) !== -1) kw += (normalizeText(w).length <= 2 ? 1 : 2);
+    });
+    p.optionWords.forEach(function(w){
+      if (norm.indexOf(normalizeText(w)) !== -1) opt += (normalizeText(w).length <= 2 ? 1 : 2);
+    });
+    detail[id] = { keywordScore:kw, optionScore:opt, score:kw + opt };
+    if (kw + opt > bestScore){ bestScore = kw + opt; best = id; }
+  });
+  if (bestScore < 3) return { industry:null, score:bestScore, detail:detail };
+  return { industry:best, score:bestScore, detail:detail };
+}
+
+// opts: { prevStage, words, srcW, srcH } — 위치 힌트·전이 규칙을 점수에 반영
+function detectStage(text, opts){
+  opts = opts || {};
+  var raw = String(text == null ? "" : text);
+  var norm = variantNormalizeText(raw);
+  var scores = {};
+  STAGE_ORDER.forEach(function(id){
+    // 기존 단계 키워드와 문구 사전 동의어를 합치되 같은 문구는 한 번만, 큰 가중치로
+    var terms = {};
+    (STAGES[id].detect || []).concat(KIOSK_KB.stageKeywords[id] || []).forEach(function(pair){
+      var n = normalizeText(pair[0]);
+      if (n && (!(n in terms) || pair[1] > terms[n])) terms[n] = pair[1];
+    });
+    var score = 0;
+    Object.keys(terms).forEach(function(n){
+      if (norm.indexOf(n) !== -1) score += terms[n];
+    });
+    scores[id] = score;
+  });
+  // 메뉴 화면 특징: 가격 표기가 여러 개
+  var priceCount = (raw.match(/원/g) || []).length + (raw.match(/\d{1,3}(,\d{3})+/g) || []).length;
+  if (priceCount >= 2) scores.menu += Math.min(6, priceCount * 1.5);
+  // 매장+포장이 함께 있으면 매장/포장 화면이 확실
+  if (norm.indexOf("매장") !== -1 && norm.indexOf("포장") !== -1) scores.place += 3;
+  // 세트+단품이 함께 있으면 옵션 화면
+  if (norm.indexOf("세트") !== -1 && norm.indexOf("단품") !== -1) scores.quantity += 3;
+
+  // 업종 프로파일 반영: 업종 키워드는 메뉴(또는 접수) 단계, 옵션 문구는 옵션 단계 가중
+  var ind = detectIndustry(norm);
+  if (ind.industry){
+    var prof = KIOSK_KB.industries[ind.industry];
+    var d = ind.detail[ind.industry];
+    if (d.keywordScore > 0) scores[prof.keywordStage] += Math.min(3, d.keywordScore * 0.5);
+    if (d.optionScore > 0) scores[prof.optionStage] += Math.min(3, d.optionScore * 0.5);
+  }
+
+  // 접근성 버튼 인식
+  var accessibility = KIOSK_KB.accessibilityWords.filter(function(w){
+    return norm.indexOf(normalizeText(w)) !== -1;
+  });
+
+  // 위치 힌트: 단계 키워드가 전형적 위치에 있으면 가중 (bbox가 있을 때만)
+  if (Array.isArray(opts.words) && opts.srcW && opts.srcH){
+    var zoneBonus = {};
+    opts.words.forEach(function(word){
+      var zones = wordZone(word, opts.srcW, opts.srcH);
+      if (!zones) return;
+      var nw = variantNormalizeText(word.text);
+      if (!nw) return;
+      STAGE_ORDER.forEach(function(id){
+        var hit = (KIOSK_KB.stageTargets[id] || []).some(function(t){
+          var nt = normalizeText(t);
+          return nt && (nw.indexOf(nt) !== -1 || (nw.length >= 2 && nt.indexOf(nw) !== -1));
+        });
+        if (!hit) return;
+        var expected = KIOSK_KB.stageZones[id] || [];
+        var inZone = zones.some(function(z){ return expected.indexOf(z) !== -1; });
+        if (inZone) zoneBonus[id] = Math.min(2, (zoneBonus[id] || 0) + 1);
+      });
+    });
+    Object.keys(zoneBonus).forEach(function(id){ scores[id] += zoneBonus[id]; });
+  }
+
+  var rawBest = 0;
+  STAGE_ORDER.forEach(function(id){ if (scores[id] > rawBest) rawBest = scores[id]; });
+
+  // 단계 전이 규칙: 강한 신호(완료·카드 등)가 있으면 전이 가중을 무시
+  var transitionApplied = false;
+  if (opts.prevStage && KIOSK_KB.transitions[opts.prevStage] && rawBest < 9){
+    transitionApplied = true;
+    if (scores[opts.prevStage] > 0) scores[opts.prevStage] += 1; // 같은 단계 유지
+    KIOSK_KB.transitions[opts.prevStage].forEach(function(next){
+      if (scores[next] > 0) scores[next] += 1.5;
+    });
+  }
+
+  var best = null, bestScore = 0;
+  STAGE_ORDER.forEach(function(id){
+    if (scores[id] > bestScore){ bestScore = scores[id]; best = id; }
+  });
+  if (rawBest < 3) best = null;
+  return { stage:best, score:bestScore, rawScore:rawBest, scores:scores,
+           industry:ind.industry, industryScore:ind.score,
+           accessibility:accessibility, transitionApplied:transitionApplied };
+}
+function detectStageDetailed(text, opts){ return detectStage(text, opts); }
+
+var MENU_STOPWORDS = ["메뉴","장바구니","주문하기","결제하기","결제","합계","총액","총금액","이전","다음",
+  "취소","확인","선택","추천","인기","전체","카테고리","할인","쿠폰","포인트","적립","회원","로그인",
+  "매장","포장","수량","옵션","담기","주문","금액","가격","원","개","세트메뉴","단품",
+  "건너뛰기","적립안함","필요없어요","품절","이전","처음으로","큰글씨","음성안내","직원호출"];
+// 문구 사전의 옵션 문구·접근성 문구는 메뉴 이름 후보에서 제외
+Object.keys(KIOSK_KB.industries).forEach(function(k){
+  KIOSK_KB.industries[k].optionWords.forEach(function(w){ MENU_STOPWORDS.push(w); });
+});
+KIOSK_KB.accessibilityWords.forEach(function(w){ MENU_STOPWORDS.push(w); });
+function isMenuCandidate(word){
+  var t = String(word.text || "").trim();
+  var n = normalizeText(t);
+  if (n.length < 2 || n.length > 12) return false;
+  if (!/[가-힣]/.test(t)) return false;
+  if (/^\d/.test(t)) return false;
+  if (typeof word.confidence === "number" && word.confidence < 35) return false;
+  for (var i=0;i<MENU_STOPWORDS.length;i++){
+    if (n === normalizeText(MENU_STOPWORDS[i])) return false;
+  }
+  return true;
+}
+
+// 한국어 OCR은 “매 장 에서 먹기”처럼 한 글자씩 단어로 끊기는 경우가 많아서,
+// 같은 줄에서 가까운 단어들을 이어 붙인 구절 상자(누를 버튼 영역)를 만든다.
+function buildOcrPhrases(words){
+  var list = [];
+  (Array.isArray(words) ? words : []).forEach(function(w){
+    if (!w || !w.bbox) return;
+    var t = String(w.text == null ? "" : w.text).trim();
+    if (!t) return;
+    list.push({ text:t, confidence:w.confidence,
+                bbox:{x0:w.bbox.x0,y0:w.bbox.y0,x1:w.bbox.x1,y1:w.bbox.y1} });
+  });
+  if (list.length < 2) return [];
+  list.sort(function(a,b){
+    var ay = (a.bbox.y0 + a.bbox.y1) / 2, by = (b.bbox.y0 + b.bbox.y1) / 2;
+    return Math.abs(ay - by) > 12 ? ay - by : a.bbox.x0 - b.bbox.x0;
+  });
+  var phrases = [], cur = null;
+  function flush(){ if (cur && cur.words.length >= 2) phrases.push(cur); cur = null; }
+  list.forEach(function(w){
+    if (!cur){ cur = { words:[w], bbox:{x0:w.bbox.x0,y0:w.bbox.y0,x1:w.bbox.x1,y1:w.bbox.y1} }; return; }
+    var curH = Math.max(8, cur.bbox.y1 - cur.bbox.y0);
+    var wH = Math.max(8, w.bbox.y1 - w.bbox.y0);
+    var cy = (cur.bbox.y0 + cur.bbox.y1) / 2, wy = (w.bbox.y0 + w.bbox.y1) / 2;
+    var sameRow = Math.abs(wy - cy) <= Math.max(12, Math.max(curH, wH) * 0.6);
+    var gap = w.bbox.x0 - cur.bbox.x1;
+    var maxGap = Math.max(20, Math.max(curH, wH) * 0.9);
+    var canJoin = sameRow && gap <= maxGap && w.bbox.x1 > cur.bbox.x0 && cur.words.length < 10;
+    if (canJoin){
+      cur.words.push(w);
+      cur.bbox.x0 = Math.min(cur.bbox.x0, w.bbox.x0);
+      cur.bbox.y0 = Math.min(cur.bbox.y0, w.bbox.y0);
+      cur.bbox.x1 = Math.max(cur.bbox.x1, w.bbox.x1);
+      cur.bbox.y1 = Math.max(cur.bbox.y1, w.bbox.y1);
+    } else {
+      flush();
+      cur = { words:[w], bbox:{x0:w.bbox.x0,y0:w.bbox.y0,x1:w.bbox.x1,y1:w.bbox.y1} };
+    }
+  });
+  flush();
+  return phrases.map(function(p){
+    var conf = null;
+    var text = p.words.map(function(w){
+      if (typeof w.confidence === "number") conf = (conf == null ? w.confidence : Math.min(conf, w.confidence));
+      return w.text;
+    }).join("");
+    return { text:text, confidence:conf, bbox:p.bbox, joined:true };
+  });
+}
+
+function pickTargets(words, stageId){
+  words = Array.isArray(words) ? words : [];
+  var stage = STAGES[stageId];
+  if (!stage) return [];
+  var picked = [];
+  function overlaps(a,b){
+    var ax=(a.x0+a.x1)/2, ay=(a.y0+a.y1)/2, bx=(b.x0+b.x1)/2, by=(b.y0+b.y1)/2;
+    var aw=Math.max(1,a.x1-a.x0), ah=Math.max(1,a.y1-a.y0);
+    return Math.abs(ax-bx) < aw*0.7 && Math.abs(ay-by) < ah*1.2;
+  }
+  function add(word,label){
+    if (!word || !word.bbox) return;
+    for (var i=0;i<picked.length;i++){ if (overlaps(picked[i].bbox, word.bbox)) return; }
+    picked.push({ label:label || String(word.text||"").trim(),
+                  bbox:{x0:word.bbox.x0,y0:word.bbox.y0,x1:word.bbox.x1,y1:word.bbox.y1} });
+  }
+  var phrases = buildOcrPhrases(words);
+  // 이어 붙인 구절을 먼저 보고, 그다음 낱개 단어를 본다 (이미 잡힌 상자와 겹치면 건너뜀)
+  var units = phrases.concat(words.filter(function(w){ return w && w.bbox && String(w.text == null ? "" : w.text).trim(); }));
+  if (stageId === "menu"){
+    var cands = [];
+    units.forEach(function(u){
+      var raw = String(u.text == null ? "" : u.text).trim();
+      var cleaned = raw.replace(/[\d,]+원?/g, " ").replace(/\s+/g, " ").trim(); // 가격 숫자는 메뉴 이름에서 뗀다
+      if (!cleaned) return;
+      var cand = { text:cleaned, confidence:(typeof u.confidence === "number" ? u.confidence : null), bbox:u.bbox };
+      if (isMenuCandidate(cand)) cands.push({ u:u, label:cleaned });
+    });
+    cands.sort(function(a,b){
+      var dy = a.u.bbox.y0 - b.u.bbox.y0;
+      return Math.abs(dy) > 12 ? dy : a.u.bbox.x0 - b.u.bbox.x0;
+    });
+    cands.slice(0,8).forEach(function(c){ add(c.u, c.label); });
+  } else {
+    // 문구 사전 동의어 + OCR 오인식 변형까지 버튼 후보로 인정 (예: 포잠 -> 포장)
+    var keywords = (KIOSK_KB.stageTargets[stageId] || stage.targets || []).slice();
+    keywords.slice().forEach(function(k){
+      (KIOSK_KB.ocrVariants[k] || []).forEach(function(v){ keywords.push(v); });
+    });
+    keywords.forEach(function(keyword){
+      var nk = normalizeText(keyword);
+      units.forEach(function(w){
+        var nw = normalizeText(w.text);
+        if (!nw) return;
+        if (nw.indexOf(nk) !== -1 || (nw.length >= 2 && nk.indexOf(nw) !== -1)) add(w, String(w.text||"").trim());
+      });
+    });
+  }
+  return picked.slice(0,8).map(function(t,i){
+    return { number:i+1, label:t.label, bbox:t.bbox };
+  });
+}
+
+window.KioskHelper = {
+  detectStage: detectStage,
+  detectStageDetailed: detectStageDetailed,
+  pickTargets: pickTargets,
+  STAGES: STAGES,
+  STAGE_ORDER: STAGE_ORDER,
+  KIOSK_KB: KIOSK_KB,
+  kbStats: kbStats,
+  detectIndustry: function(text){ return detectIndustry(variantNormalizeText(text)); },
+  variantNormalizeText: variantNormalizeText,
+  buildOcrPhrases: buildOcrPhrases
+};
+// === PURE LOGIC END ===
+
+/* ================= 화면 상태 ================= */
+var $ = function(id){ return document.getElementById(id); };
+var CAMERA_ORDER = STAGE_ORDER.slice(1); // 카메라 안내 8단계: 매장/포장 → 메뉴 → 수량 → 주문하기 → 주문확인 → 결제수단 → 카드결제 → 완료
+var DEMO_ORDER = ["place","menu","quantity","confirm","payMethod","done"]; // 연습 6단계
+var DEMO_NAV = ["place","menu","quantity","confirm","payMethod","card","done"]; // 연습 안내 순서(카드 포함)
+var currentStage = "place";
+var lastCameraStage = "place";
+var currentMode = "camera";
+var lastTargets = { camera:null }; // {targets, srcW, srcH}
+
+/* ================= 설정 (음성 · 말 속도) ================= */
+var SETTINGS_KEY = "kiosk-simple-settings-v1";
+var settings = { voiceOn:true, rateMode:"slow" };
+function loadSettings(){
+  try{
+    var raw = localStorage.getItem(SETTINGS_KEY);
+    if (raw){
+      var saved = JSON.parse(raw);
+      if (saved && typeof saved === "object"){
+        if (typeof saved.voiceOn === "boolean") settings.voiceOn = saved.voiceOn;
+        if (saved.rateMode === "slow" || saved.rateMode === "normal") settings.rateMode = saved.rateMode;
+      }
+    }
+  }catch(e){}
+}
+function saveSettings(){
+  try{ localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); }catch(e){}
+}
+function voiceRateValue(){ return settings.rateMode === "slow" ? 0.8 : 1.0; }
+
+/* ================= 음성 ================= */
+function nativeTtsAvailable(){
+  return !!(window.AndroidTTS && typeof window.AndroidTTS.speak === "function");
+}
+function stopSpeech(){
+  try{
+    if (window.AndroidTTS && typeof window.AndroidTTS.stop === "function") window.AndroidTTS.stop();
+  }catch(e){}
+  try{
+    var synth = window.speechSynthesis;
+    if (synth && typeof synth.cancel === "function") synth.cancel();
+  }catch(e){}
+}
+function speak(text){
+  if (!settings.voiceOn) return;
+  var rate = voiceRateValue();
+  // 안드로이드 앱(네이티브 앱)에서는 기기 내장 한국어 음성 엔진으로 읽어 줍니다
+  if (nativeTtsAvailable()){
+    try{
+      window.AndroidTTS.speak(String(text == null ? "" : text), rate);
+      return;
+    }catch(e){ /* 안 되면 아래 speechSynthesis 로 시도 */ }
+  }
+  var synth = window.speechSynthesis;
+  if (!synth || typeof synth.speak !== "function" || typeof SpeechSynthesisUtterance === "undefined") return;
+  try{
+    synth.cancel();
+    var u = new SpeechSynthesisUtterance(text);
+    u.lang = "ko-KR";
+    u.rate = rate;
+    var voices = (typeof synth.getVoices === "function") ? (synth.getVoices() || []) : [];
+    for (var i=0;i<voices.length;i++){
+      if (voices[i].lang && voices[i].lang.toLowerCase().indexOf("ko") === 0){ u.voice = voices[i]; break; }
+    }
+    synth.speak(u);
+  }catch(e){ /* 음성 실패는 무시 */ }
+}
+function vibrate(pattern){
+  try{ if (navigator.vibrate) navigator.vibrate(pattern || 80); }catch(e){}
+}
+
+/* ================= 단계 표시 ================= */
+var demoStage = "place";
+var demoMenu = null, demoQty = 1, demoCardStep = false;
+function activeNavList(){ return currentMode === "demo" ? DEMO_ORDER : CAMERA_ORDER; }
+function stageDisplayIndex(id){
+  if (currentMode === "demo"){
+    var key = (id === "card") ? "payMethod" : id;
+    return DEMO_ORDER.indexOf(key);
+  }
+  return CAMERA_ORDER.indexOf(id);
+}
+function demoNavIndex(){
+  if (demoStage === "payMethod" && demoCardStep) return DEMO_NAV.indexOf("card");
+  return DEMO_NAV.indexOf(demoStage);
+}
+function renderSteps(){
+  var list = activeNavList();
+  var idx = stageDisplayIndex(currentStage);
+  var wrap = $("steps");
+  wrap.innerHTML = "";
+  list.forEach(function(id, i){
+    var seg = document.createElement("span");
+    seg.className = "step-seg" + (i === idx ? " current" : (i < idx ? " done" : ""));
+    seg.setAttribute("data-step", id);
+    wrap.appendChild(seg);
+  });
+  wrap.setAttribute("aria-valuemax", String(list.length));
+  wrap.setAttribute("aria-valuenow", String(idx >= 0 ? idx + 1 : 1));
+}
+function setStage(id, announce){
+  if (!STAGES[id]) return;
+  currentStage = id;
+  if (currentMode === "camera") lastCameraStage = id;
+  var idx = stageDisplayIndex(id);
+  var total = activeNavList().length;
+  $("stageLabel").textContent = idx >= 0 ? (idx + 1) + "단계 · " + STAGES[id].label : STAGES[id].label;
+  $("stepCount").textContent = idx >= 0 ? (idx + 1) + " / " + total : "시작";
+  $("guideText").textContent = STAGES[id].guide;
+  $("guideSub").textContent = STAGES[id].sub;
+  var canPrev, canNext;
+  if (currentMode === "demo"){
+    var navIdx = demoNavIndex();
+    canPrev = navIdx > 0;
+    canNext = navIdx < DEMO_NAV.length - 1;
+  } else {
+    canPrev = idx > 0;
+    canNext = idx < 0 ? true : idx < CAMERA_ORDER.length - 1;
+  }
+  $("prevStageBtn").disabled = !canPrev;
+  $("nextStageBtn").disabled = !canNext;
+  renderSteps();
+  if (announce){ speak(STAGES[id].guide); vibrate(80); }
+}
+$("speakBtn").addEventListener("click", function(){ speak(STAGES[currentStage].guide); });
+$("prevStageBtn").addEventListener("click", function(){
+  if (currentMode === "demo"){
+    var i = demoNavIndex();
+    if (i > 0) gotoDemoNav(i - 1);
+  } else {
+    var ci = CAMERA_ORDER.indexOf(currentStage);
+    if (ci > 0) setStage(CAMERA_ORDER[ci - 1], true);
+  }
+});
+$("nextStageBtn").addEventListener("click", function(){
+  if (currentMode === "demo"){
+    var i = demoNavIndex();
+    if (i < DEMO_NAV.length - 1) gotoDemoNav(i + 1);
+  } else {
+    var ci = CAMERA_ORDER.indexOf(currentStage);
+    var next = ci < 0 ? CAMERA_ORDER[0] : CAMERA_ORDER[ci + 1];
+    if (next) setStage(next, true);
+  }
+});
+
+/* ================= 모드 전환 ================= */
+function setMode(mode){
+  if (mode !== "camera" && mode !== "demo") mode = "camera";
+  currentMode = mode;
+  ["camera","demo"].forEach(function(m){
+    $("tab-" + m).setAttribute("aria-selected", m === mode ? "true" : "false");
+    $("panel-" + m).classList.toggle("hidden", m !== mode);
+  });
+  if (mode === "demo"){
+    stopCamera();
+    renderDemo();
+    setStage(demoCardStep ? "card" : demoStage, false);
+  } else {
+    setStage(lastCameraStage, false);
+    refreshMarkers();
+    if (!camStream) startCamera();
+  }
+}
+document.querySelectorAll(".tabs button").forEach(function(btn){
+  btn.addEventListener("click", function(){ setMode(btn.getAttribute("data-mode")); });
+});
+
+/* ================= 오버레이 좌표 매핑 (object-fit: contain) ================= */
+function renderMarkers(overlayEl, boxEl, data){
+  overlayEl.innerHTML = "";
+  if (!data || !data.targets.length || !data.srcW || !data.srcH) return;
+  var cw = boxEl.clientWidth, ch = boxEl.clientHeight;
+  if (!cw || !ch) return;
+  var scale = Math.min(cw / data.srcW, ch / data.srcH);
+  var dw = data.srcW * scale, dh = data.srcH * scale;
+  var ox = (cw - dw) / 2, oy = (ch - dh) / 2;
+  data.targets.forEach(function(t){
+    var x = ox + t.bbox.x0 * scale, y = oy + t.bbox.y0 * scale;
+    var w = Math.max(34, (t.bbox.x1 - t.bbox.x0) * scale);
+    var h = Math.max(30, (t.bbox.y1 - t.bbox.y0) * scale);
+    var el = document.createElement("div");
+    el.className = "marker";
+    el.style.left = x + "px"; el.style.top = y + "px";
+    el.style.width = w + "px"; el.style.height = h + "px";
+    el.innerHTML = '<span class="num">' + t.number + '</span>' +
+      (t.label ? '<span class="lab"></span>' : '');
+    if (t.label) el.querySelector(".lab").textContent = t.label;
+    overlayEl.appendChild(el);
+  });
+}
+function refreshMarkers(){
+  renderMarkers($("camOverlay"), $("camBox"), lastTargets.camera);
+}
+window.addEventListener("resize", refreshMarkers);
+
+/* ================= OCR (Tesseract.js) ================= */
+var ocrWorkerPromise = null;
+function getOcrWorker(onProgress){
+  if (typeof Tesseract === "undefined"){
+    return Promise.reject(new Error("글자 인식 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요."));
+  }
+  if (!ocrWorkerPromise){
+    ocrWorkerPromise = Tesseract.createWorker("kor+eng", 1, {
+      logger: function(m){
+        if (onProgress && m && m.status) onProgress(m);
+      }
+    }).catch(function(err){ ocrWorkerPromise = null; throw err; });
+  }
+  return ocrWorkerPromise;
+}
+function runOcr(canvas, onProgress){
+  return getOcrWorker(onProgress).then(function(worker){
+    return worker.recognize(canvas);
+  }).then(function(result){
+    var data = (result && result.data) || {};
+    return { text: data.text || "", words: data.words || [] };
+  });
+}
+function showIndustryAndAccess(det){
+  var line = $("industryLine");
+  if (det.industry && KIOSK_KB.industries[det.industry]){
+    line.textContent = "🏪 " + KIOSK_KB.industries[det.industry].label + " 키오스크로 보여요";
+    line.classList.remove("hidden");
+  } else {
+    line.classList.add("hidden");
+  }
+  var hint = $("accessHint");
+  var acc = det.accessibility || [];
+  var hasBig = acc.some(function(w){ return ["큰글씨","글자확대","화면확대","크게보기"].indexOf(w) !== -1; });
+  var hasVoice = acc.some(function(w){ return ["음성안내","음성지원"].indexOf(w) !== -1; });
+  var hasStaff = acc.some(function(w){ return ["직원호출","직원부르기","도움요청"].indexOf(w) !== -1; });
+  var msgs = [];
+  if (hasBig) msgs.push("화면에 “큰 글씨” 버튼이 보여요. 글자가 작으면 먼저 눌러도 좋습니다.");
+  if (hasVoice) msgs.push("화면에 “음성 안내” 버튼이 보여요. 소리로 듣고 싶으면 눌러 보세요.");
+  if (hasStaff) msgs.push("어려우면 화면의 “직원 호출” 버튼을 눌러 도움을 청하세요.");
+  if (msgs.length){
+    hint.textContent = "💡 " + msgs.join(" ");
+    hint.classList.remove("hidden");
+  } else {
+    hint.classList.add("hidden");
+  }
+}
+function handleOcrResult(result, srcW, srcH, setStatus){
+  if (currentMode !== "camera") return null;
+  var det = detectStage(result.text, {
+    prevStage: currentStage, words: result.words, srcW: srcW, srcH: srcH
+  });
+  showIndustryAndAccess(det);
+  if (det.stage){
+    var changed = det.stage !== currentStage;
+    var targets = pickTargets(result.words, det.stage);
+    lastTargets.camera = { targets:targets, srcW:srcW, srcH:srcH };
+    refreshMarkers();
+    setStage(det.stage, changed);
+    if (targets.length){
+      setStatus("“" + STAGES[det.stage].label + "” 화면이에요. 빨간 번호 " +
+        targets.map(function(t){ return t.number; }).join(", ") + "번을 눌러 주세요.");
+    } else {
+      setStatus("“" + STAGES[det.stage].label + "” 화면으로 보여요. 노란 안내를 따라 주세요.");
+    }
+  } else {
+    lastTargets.camera = null;
+    refreshMarkers();
+    setStatus("글자를 잘 못 읽었어요. 화면 전체가 보이게 비추시고, 안 되면 ◀ 이전 · 다음 ▶ 버튼으로 단계를 바꿔 보세요.");
+  }
+  return det;
+}
+
+/* ================= 카메라 ================= */
+var camStream = null, camTimer = null, camBusy = false, camStarting = false;
+var AUTO_INTERVAL = 2500;
+function setCamStatus(msg, state){
+  $("camStatus").textContent = msg;
+  $("camDot").className = "dot" + (state ? " " + state : "");
+}
+function setPhotoFallbackVisible(on){
+  var btn = $("camPhotoBtn");
+  var empty = $("camEmpty");
+  if (btn) btn.classList.toggle("hidden", !on);
+  if (empty) empty.classList.toggle("has-photo", !!on);
+}
+function setAimGuideVisible(on){
+  var g = $("aimGuide");
+  if (g) g.classList.toggle("hidden", !on);
+}
+function showCamFallback(title, sub, showPhoto){
+  $("camEmptyTitle").textContent = title;
+  $("camEmptySub").textContent = sub;
+  setPhotoFallbackVisible(!!showPhoto);
+  $("camEmpty").classList.remove("hidden");
+  if (showPhoto) setAimGuideVisible(false);
+}
+function setCameraUi(on){
+  $("camStartBtn").disabled = on || camStarting;
+  $("camStopBtn").disabled = !on;
+  $("camAnalyzeBtn").disabled = !on;
+}
+var CAMERA_START_TIMEOUT_MS = 5000;
+function cameraTimeoutError(){
+  var err;
+  try{ err = new DOMException("카메라를 켜는 데 시간이 너무 오래 걸려요.", "TimeoutError"); }
+  catch(e){ err = new Error("카메라를 켜는 데 시간이 너무 오래 걸려요."); }
+  if (err && err.name !== "TimeoutError"){
+    try{ Object.defineProperty(err, "name", { value:"TimeoutError", configurable:true }); }catch(e2){}
+  }
+  return err;
+}
+function withTimeout(promise, ms){
+  return new Promise(function(resolve, reject){
+    var done = false;
+    var timer = setTimeout(function(){
+      if (done) return;
+      done = true;
+      reject(cameraTimeoutError());
+    }, ms);
+    Promise.resolve(promise).then(function(value){
+      if (done){
+        // 시간이 지난 뒤 뒤늦게 카메라가 열렸다면 바로 꺼 줍니다
+        try{ if (value && typeof value.getTracks === "function") value.getTracks().forEach(function(t){ t.stop(); }); }catch(e){}
+        return;
+      }
+      done = true; clearTimeout(timer); resolve(value);
+    }, function(err){
+      if (done) return;
+      done = true; clearTimeout(timer); reject(err);
+    });
+  });
+}
+function requestCameraStream(){
+  var detailed = { video:{ facingMode:{ ideal:"environment" }, width:{ ideal:1280 }, height:{ ideal:960 } }, audio:false };
+  var p = navigator.mediaDevices.getUserMedia(detailed).catch(function(err){
+    if (err && (err.name === "OverconstrainedError" || err.name === "ConstraintNotSatisfiedError" || err.name === "TypeError")){
+      return navigator.mediaDevices.getUserMedia({ video:true, audio:false });
+    }
+    throw err;
+  });
+  // 5초 안에 응답이 없으면(웹뷰가 카메라 허락 요청을 무시하는 경우 등) 기다리지 않고 안내합니다
+  return withTimeout(p, CAMERA_START_TIMEOUT_MS);
+}
+function setVideoPlayingClass(on){
+  var video = $("camVideo");
+  if (video) video.classList.toggle("playing", !!on);
+}
+function clearPhotoPreview(){
+  var preview = $("camPhotoPreview");
+  if (preview){ preview.removeAttribute("src"); preview.classList.add("hidden"); }
+}
+function activateCameraVideo(){
+  // 카메라 영상을 화면에 띄웁니다. (웹뷰에서 자동 재생이 막히면 버튼을 누를 때 다시 시도)
+  var video = $("camVideo");
+  if (!camStream || !video) return Promise.resolve(false);
+  var p;
+  try{ p = video.play(); }catch(e){ p = Promise.resolve(); }
+  return Promise.resolve(p).then(function(){
+    if (video.paused) return false;
+    clearPhotoPreview();
+    setVideoPlayingClass(true);
+    return true;
+  }).catch(function(){ setVideoPlayingClass(false); return false; });
+}
+function startCamera(){
+  if (camStream || camStarting) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    if (!window.isSecureContext){
+      setCamStatus("카메라를 켤 수 없는 곳이에요");
+      showCamFallback("카메라는 이 곳에서 못 켜요",
+        "아래 ‘📸 사진 찍어 안내받기’ 버튼으로 키오스크 화면을 찍어 보시거나, 노란 안내를 보며 ◀ 이전 · 다음 ▶ 버튼으로 단계를 넘겨 보세요.", true);
+    } else {
+      setCamStatus("카메라를 켤 수 없어요");
+      showCamFallback("이 브라우저는 카메라를 쓸 수 없어요",
+        "아래 ‘📸 사진 찍어 안내받기’ 버튼으로 키오스크 화면을 찍어 보시거나, 노란 안내를 보며 ◀ 이전 · 다음 ▶ 버튼으로 단계를 넘겨 보세요.", true);
+    }
+    setCameraUi(false);
+    return;
+  }
+  camStarting = true;
+  setCameraUi(false);
+  setVideoPlayingClass(false);
+  setAimGuideVisible(true);
+  setCamStatus("카메라를 켜는 중이에요…", "busy");
+  showCamFallback("카메라를 켜는 중이에요", "잠시만 기다려 주세요. 처음에는 허락을 묻는 창이 나올 수 있어요.", false);
+  requestCameraStream().then(function(stream){
+    camStarting = false;
+    if (currentMode !== "camera"){
+      stream.getTracks().forEach(function(t){ t.stop(); });
+      setCameraUi(false);
+      return;
+    }
+    camStream = stream;
+    var video = $("camVideo");
+    video.srcObject = stream;
+    return activateCameraVideo().then(function(playing){
+      if (currentMode !== "camera"){ stopCamera(); return; }
+      setCameraUi(true);
+      if (playing){
+        $("camEmpty").classList.add("hidden");
+        setAimGuideVisible(true);
+        setCamStatus("카메라가 켜졌어요. 키오스크 화면을 비춰 주세요.", "live");
+        speak("카메라가 켜졌어요. 키오스크 화면을 비춰 주세요.");
+        scheduleAutoAnalyze(600);
+      } else {
+        // 웹뷰 등에서 자동 재생이 막힌 경우: 버튼을 누를 때 화면을 켭니다
+        setVideoPlayingClass(false);
+        showCamFallback("카메라가 준비됐어요", "아래 파란색 ‘🔍 지금 화면 안내받기’ 버튼을 한 번 누르면 화면이 켜집니다.", false);
+        setCamStatus("아래 ‘🔍 지금 화면 안내받기’를 눌러 주세요");
+      }
+    });
+  }).catch(function(err){
+    camStarting = false;
+    if (camStream){
+      camStream.getTracks().forEach(function(t){ t.stop(); });
+      camStream = null;
+    }
+    setVideoPlayingClass(false);
+    var title = "카메라를 켜지 못했어요";
+    var sub = "아래 초록색 ‘📷 카메라 켜기’ 버튼을 다시 눌러 보시거나, ‘📸 사진 찍어 안내받기’ 버튼으로 키오스크 화면을 찍어 보세요.";
+    var chip = "카메라를 켜지 못했어요";
+    if (err && err.name === "NotAllowedError"){
+      title = "카메라 허락이 필요해요";
+      sub = "휴대폰 설정에서 이 앱(또는 브라우저)의 카메라를 ‘허용’으로 바꾸신 뒤, 아래 초록색 ‘📷 카메라 켜기’ 버튼을 다시 눌러 주시거나, ‘📸 사진 찍어 안내받기’ 버튼으로 키오스크 화면을 찍어 보세요.";
+      chip = "카메라 사용이 허락되지 않았어요";
+    } else if (err && err.name === "NotFoundError"){
+      title = "이 기기에는 카메라가 없어요";
+      sub = "‘📸 사진 찍어 안내받기’ 버튼으로 키오스크 화면을 찍어 보시거나, 아래 노란 안내를 보며 ◀ 이전 · 다음 ▶ 버튼으로 단계를 넘겨 보세요.";
+      chip = "카메라를 찾지 못했어요";
+    } else if (err && err.name === "NotReadableError"){
+      title = "다른 앱이 카메라를 쓰고 있어요";
+      sub = "다른 앱을 닫고 아래 초록색 ‘📷 카메라 켜기’ 버튼을 다시 눌러 주시거나, ‘📸 사진 찍어 안내받기’ 버튼으로 키오스크 화면을 찍어 보세요.";
+      chip = "다른 앱이 카메라를 쓰고 있어요";
+    } else if (err && err.name === "TimeoutError"){
+      title = "카메라를 켜는 데 시간이 너무 오래 걸려요";
+      sub = "아래 초록색 ‘📷 카메라 켜기’ 버튼을 다시 눌러 보시거나, ‘📸 사진 찍어 안내받기’ 버튼으로 키오스크 화면을 찍어 보세요.";
+      chip = "카메라 응답이 없어 시간이 초과됐어요";
+    }
+    setCamStatus(chip);
+    showCamFallback(title, sub, true);
+    setCameraUi(false);
+  });
+}
+function stopCamera(){
+  if (camTimer){ clearTimeout(camTimer); camTimer = null; }
+  if (camStream){
+    camStream.getTracks().forEach(function(t){ t.stop(); });
+    camStream = null;
+  }
+  var video = $("camVideo");
+  if (video) video.srcObject = null;
+  setVideoPlayingClass(false);
+  clearPhotoPreview();
+  lastTargets.camera = null;
+  refreshMarkers();
+  if (currentMode === "camera"){
+    showCamFallback("카메라가 꺼져 있어요", "아래 초록색 ‘📷 카메라 켜기’ 버튼을 누르면 다시 켜집니다.", true);
+    setCamStatus("카메라 꺼짐");
+  }
+  setCameraUi(false);
+}
+
+/* ================= 카메라가 안 될 때: 찍은 사진으로 안내받기 ================= */
+var PHOTO_MAX_SIDE = 1280;
+function handlePhotoFile(file){
+  if (!file) return;
+  if (typeof Tesseract === "undefined"){
+    setCamStatus("사진에서 글자를 읽는 도구를 불러오지 못했어요");
+    showCamFallback("사진 글자 인식 도구를 불러오지 못했어요",
+      "인터넷 연결을 확인한 뒤 ‘📸 사진 찍어 안내받기’를 다시 눌러 주세요. 지금은 노란 안내를 보며 ◀ 이전 · 다음 ▶ 버튼으로 단계를 넘겨 보세요.", true);
+    return;
+  }
+  setCamStatus("찍은 사진을 준비하는 중이에요…", "busy");
+  var reader = new FileReader();
+  reader.onerror = function(){
+    setCamStatus("사진을 불러오지 못했어요. 다시 찍어 주세요.");
+    showCamFallback("사진을 불러오지 못했어요", "‘📸 사진 찍어 안내받기’ 버튼을 다시 눌러 주세요.", true);
+  };
+  reader.onload = function(){
+    var img = new Image();
+    img.onerror = function(){
+      setCamStatus("사진을 열지 못했어요. 다시 찍어 주세요.");
+      showCamFallback("사진을 열지 못했어요", "‘📸 사진 찍어 안내받기’ 버튼을 다시 눌러 주세요.", true);
+    };
+    img.onload = function(){
+      if (currentMode !== "camera") return;
+      var nw = img.naturalWidth || img.width || 1;
+      var nh = img.naturalHeight || img.height || 1;
+      var scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(nw, nh));
+      var canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(nw * scale));
+      canvas.height = Math.max(1, Math.round(nh * scale));
+      var ctx = canvas.getContext("2d");
+      try{ ctx.filter = "grayscale(1) contrast(1.15)"; }catch(e){}
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      var preview = $("camPhotoPreview");
+      if (preview){
+        try{ preview.src = canvas.toDataURL("image/jpeg", 0.82); }catch(e){}
+        preview.classList.remove("hidden");
+      }
+      $("camEmpty").classList.add("hidden");
+      setAimGuideVisible(true);
+      setCamStatus("찍은 사진에서 글자를 읽는 중이에요…", "busy");
+      runOcr(canvas, function(m){
+        var s = (m && m.status) || "";
+        if (s.indexOf("loading") !== -1 || s.indexOf("initializ") !== -1){
+          setCamStatus("글자 인식 도구를 준비 중이에요. 처음 한 번은 시간이 걸려요…", "busy");
+        }
+      }).then(function(result){
+        if (currentMode !== "camera") return;
+        var det = handleOcrResult(result, canvas.width, canvas.height, function(msg){
+          setCamStatus(msg, "live");
+        });
+        if (!det || !det.stage){
+          showCamFallback("사진에서 글자를 잘 못 읽었어요",
+            "키오스크 화면 전체가 정면으로 보이게 다시 찍어 보세요. 또는 노란 안내를 보며 ◀ 이전 · 다음 ▶ 버튼으로 단계를 넘겨 보세요.", true);
+        }
+      }).catch(function(err){
+        if (currentMode !== "camera") return;
+        setCamStatus(err && err.message ? err.message : "사진에서 글자를 읽지 못했어요. 인터넷 연결을 확인해 주세요.");
+        showCamFallback("사진에서 글자를 읽지 못했어요",
+          "인터넷 연결을 확인한 뒤 ‘📸 사진 찍어 안내받기’를 다시 눌러 주세요.", true);
+      });
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+$("camPhotoBtn").addEventListener("click", function(){ $("camPhotoInput").click(); });
+$("camPhotoInput").addEventListener("change", function(){
+  var input = $("camPhotoInput");
+  var file = input.files && input.files[0];
+  input.value = "";
+  if (file) handlePhotoFile(file);
+});
+function scheduleAutoAnalyze(delay){
+  if (camTimer){ clearTimeout(camTimer); camTimer = null; }
+  if (!camStream || currentMode !== "camera") return;
+  camTimer = setTimeout(function(){
+    analyzeCameraFrame().then(function(){ scheduleAutoAnalyze(AUTO_INTERVAL); });
+  }, delay == null ? AUTO_INTERVAL : delay);
+}
+function analyzeCameraFrame(){
+  var video = $("camVideo");
+  if (!camStream || camBusy || !video.videoWidth) return Promise.resolve();
+  camBusy = true;
+  setCamStatus("화면 글자를 읽는 중이에요…", "busy");
+  var scale = Math.min(1, 1280 / video.videoWidth);
+  var canvas = document.createElement("canvas");
+  canvas.width = Math.round(video.videoWidth * scale);
+  canvas.height = Math.round(video.videoHeight * scale);
+  var ctx = canvas.getContext("2d");
+  try{ ctx.filter = "grayscale(1) contrast(1.15)"; }catch(e){}
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  return runOcr(canvas, function(m){
+    var s = (m && m.status) || "";
+    if (s.indexOf("loading") !== -1 || s.indexOf("initializ") !== -1){
+      setCamStatus("글자 인식 도구를 준비 중이에요. 처음 한 번은 시간이 걸려요…", "busy");
+    }
+  }).then(function(result){
+    if (currentMode !== "camera") return;
+    handleOcrResult(result, canvas.width, canvas.height, function(msg){
+      setCamStatus(msg, "live");
+    });
+  }).catch(function(err){
+    if (currentMode !== "camera") return;
+    setCamStatus(err && err.message ? err.message : "글자를 읽지 못했어요. 인터넷 연결을 확인해 주세요.");
+  }).then(function(){ camBusy = false; });
+}
+$("camStartBtn").addEventListener("click", startCamera);
+$("camStopBtn").addEventListener("click", stopCamera);
+$("camAnalyzeBtn").addEventListener("click", function(){
+  var video = $("camVideo");
+  if (!camStream) return;
+  if (video && video.paused){
+    // 웹뷰에서 자동 재생이 막혀 있었으면, 이 버튼을 누르는 동작으로 영상을 켭니다
+    setCamStatus("카메라 화면을 켜는 중이에요…", "busy");
+    activateCameraVideo().then(function(playing){
+      if (!playing){ setCamStatus("카메라 화면을 켜지 못했어요. 다시 한 번 눌러 주세요."); return; }
+      $("camEmpty").classList.add("hidden");
+      setAimGuideVisible(true);
+      setCamStatus("카메라가 켜졌어요. 키오스크 화면을 비춰 주세요.", "live");
+      scheduleAutoAnalyze(500);
+      return analyzeCameraFrame();
+    });
+    return;
+  }
+  if (video && !video.videoWidth){
+    setCamStatus("화면 글자를 읽을 준비 중이에요…", "busy");
+    setTimeout(function(){ analyzeCameraFrame(); }, 400);
+    return;
+  }
+  if (camStream && video && !video.paused && !$("camEmpty").classList.contains("hidden")){
+    // 영상은 이미 움직이고 있는데 안내 화면이 남아 있으면 걷어냅니다
+    $("camEmpty").classList.add("hidden");
+    setAimGuideVisible(true);
+    setCamStatus("카메라가 켜졌어요. 키오스크 화면을 비춰 주세요.", "live");
+  }
+  analyzeCameraFrame();
+});
+
+/* ================= 혼자 연습하기 (가상 키오스크 6단계) ================= */
+var DEMO_MENUS = [
+  { name:"김치찌개", price:9000 },
+  { name:"된장찌개", price:8500 },
+  { name:"비빔밥", price:10000 },
+  { name:"불고기덮밥", price:11000 }
+];
+function won(n){ return n.toLocaleString("ko-KR") + "원"; }
+function demoBtn(num, label, sub, wide){
+  return '<button type="button" class="k-btn' + (wide ? " wide" : "") + '" data-demo="' + label + '">' +
+    '<span class="num">' + num + '</span>' + label +
+    (sub ? '<small>' + sub + '</small>' : '') + '</button>';
+}
+function renderDemo(){
+  var box = $("demoKiosk");
+  var idx = DEMO_ORDER.indexOf(demoStage);
+  var head = '<div class="kiosk-head"><span>맛있는 식당 키오스크</span>' +
+    '<span class="practice">연습용 · ' + (idx+1) + ' / ' + DEMO_ORDER.length + '단계</span></div>';
+  var body = "";
+  if (demoStage === "place"){
+    body = '<h3>어디에서 드시겠어요?</h3><div class="kiosk-grid">' +
+      demoBtn(1,"매장에서 먹기","여기서 드실 때") +
+      demoBtn(2,"포장하기","가져가실 때") + '</div>';
+  } else if (demoStage === "menu"){
+    body = '<h3>메뉴를 골라 주세요</h3><div class="kiosk-grid">' +
+      DEMO_MENUS.map(function(m,i){ return demoBtn(i+1, m.name, won(m.price)); }).join("") + '</div>';
+  } else if (demoStage === "quantity"){
+    var m = demoMenu || DEMO_MENUS[0];
+    body = '<h3>' + m.name + ' — 몇 개 드릴까요?</h3>' +
+      '<div class="k-row">' +
+      '<button type="button" data-demo="minus" aria-label="하나 줄이기"><span class="num">1</span>−</button>' +
+      '<span class="qty">' + demoQty + '개</span>' +
+      '<button type="button" data-demo="plus" aria-label="하나 늘리기"><span class="num">2</span>+</button>' +
+      '</div><div class="kiosk-grid">' + demoBtn(3,"담기", won(m.price*demoQty), true) + '</div>';
+  } else if (demoStage === "confirm"){
+    var m2 = demoMenu || DEMO_MENUS[0];
+    body = '<h3>주문 내용을 확인해 주세요</h3><div class="k-list">' +
+      '<div><span>' + m2.name + ' × ' + demoQty + '</span><span>' + won(m2.price*demoQty) + '</span></div>' +
+      '<div class="total"><span>합계</span><span>' + won(m2.price*demoQty) + '</span></div></div>' +
+      '<div class="kiosk-grid">' + demoBtn(1,"결제하기","맞으면 눌러 주세요", true) + '</div>';
+  } else if (demoStage === "payMethod" && !demoCardStep){
+    body = '<h3>어떻게 결제하시겠어요?</h3><div class="kiosk-grid">' +
+      demoBtn(1,"카드 결제","신용·체크카드") +
+      demoBtn(2,"현금 결제","직원에게 내세요") + '</div>' +
+      '<p style="text-align:center;font-size:18px;color:#3d4657;margin:16px 0 0">비밀번호는 이 프로그램에 입력하지 마세요.</p>';
+  } else if (demoStage === "payMethod" && demoCardStep){
+    body = '<h3>카드를 투입구에 넣어 주세요</h3>' +
+      '<div class="k-card-slot">💳 카드 투입구 (연습용 그림)</div>' +
+      '<div class="kiosk-grid">' + demoBtn(1,"카드 결제를 마쳤어요","연습이라 눌러서 넘어가요", true) + '</div>' +
+      '<p style="text-align:center;font-size:18px;color:#3d4657;margin:16px 0 0">진짜 키오스크에서는 결제가 끝나면 카드를 꼭 챙기세요. 어려우면 직원을 부르세요.</p>';
+  } else if (demoStage === "done"){
+    body = '<div class="k-done"><h3>주문이 완료됐어요!</h3>' +
+      '<div style="font-size:21px;font-weight:700">주문번호 (연습용)</div>' +
+      '<div class="order-no">123</div>' +
+      '<p style="font-size:20px">번호가 불리면 음식을 받아 가세요.<br>영수증도 챙기세요.</p></div>' +
+      '<div class="kiosk-grid">' + demoBtn(1,"처음부터 다시 연습하기","", true) + '</div>';
+  }
+  box.innerHTML = head + '<div class="kiosk-body">' + body + '</div>';
+  box.querySelectorAll("[data-demo]").forEach(function(btn){
+    btn.addEventListener("click", function(){ onDemoClick(btn.getAttribute("data-demo")); });
+  });
+}
+function goDemoStage(id){
+  // 연습 모드는 6단계만 있어, 가까운 단계로 맞춰 줍니다
+  var map = { start:"place", place:"place", menu:"menu", quantity:"quantity",
+              cart:"confirm", confirm:"confirm", payMethod:"payMethod", card:"payMethod", done:"done" };
+  demoStage = map[id] || "place";
+  demoCardStep = (id === "card");
+  renderDemo();
+}
+function demoAdvance(next){
+  demoStage = next;
+  demoCardStep = false;
+  renderDemo();
+  setStage(next, true);
+}
+function gotoDemoNav(i){
+  var target = DEMO_NAV[i];
+  if (!target) return;
+  goDemoStage(target);
+  setStage(target, true);
+}
+function onDemoClick(action){
+  vibrate(60);
+  if (demoStage === "place"){ demoAdvance("menu"); return; }
+  if (demoStage === "menu"){
+    demoMenu = DEMO_MENUS.filter(function(m){ return m.name === action; })[0] || DEMO_MENUS[0];
+    demoQty = 1;
+    demoAdvance("quantity"); return;
+  }
+  if (demoStage === "quantity"){
+    if (action === "plus"){ demoQty = Math.min(9, demoQty+1); renderDemo(); speak(demoQty + "개예요."); return; }
+    if (action === "minus"){ demoQty = Math.max(1, demoQty-1); renderDemo(); speak(demoQty + "개예요."); return; }
+    demoAdvance("confirm"); return;
+  }
+  if (demoStage === "confirm"){ demoCardStep = false; demoAdvance("payMethod"); return; }
+  if (demoStage === "payMethod" && !demoCardStep){
+    if (action === "현금 결제"){
+      speak("현금 결제는 직원에게 직접 내시면 돼요. 연습에서는 카드 결제도 눌러 보세요.");
+      return;
+    }
+    demoCardStep = true;
+    renderDemo();
+    setStage("card", true);
+    return;
+  }
+  if (demoStage === "payMethod" && demoCardStep){ demoCardStep = false; demoAdvance("done"); return; }
+  if (demoStage === "done"){ restartDemo(); return; }
+}
+function restartDemo(){
+  demoStage = "place"; demoMenu = null; demoQty = 1; demoCardStep = false;
+  renderDemo();
+  setStage("place", true);
+}
+$("demoRestartBtn").addEventListener("click", restartDemo);
+
+/* ================= 소리 설정 UI ================= */
+function applySoundUi(){
+  var t = $("voiceToggleBtn");
+  t.textContent = settings.voiceOn ? "🔊 음성 안내: 켜짐" : "🔇 음성 안내: 꺼짐";
+  t.setAttribute("aria-pressed", settings.voiceOn ? "true" : "false");
+  t.classList.toggle("on", !!settings.voiceOn);
+  $("rateSlowBtn").setAttribute("aria-pressed", settings.rateMode === "slow" ? "true" : "false");
+  $("rateNormalBtn").setAttribute("aria-pressed", settings.rateMode === "normal" ? "true" : "false");
+}
+$("voiceToggleBtn").addEventListener("click", function(){
+  settings.voiceOn = !settings.voiceOn;
+  saveSettings();
+  applySoundUi();
+  if (!settings.voiceOn){
+    stopSpeech();
+  } else {
+    speak(STAGES[currentStage].guide);
+  }
+});
+function setRateMode(mode){
+  if (mode !== "slow" && mode !== "normal") return;
+  settings.rateMode = mode;
+  saveSettings();
+  applySoundUi();
+  speak(mode === "slow" ? "말 속도를 천천히로 바꿨어요." : "말 속도를 보통으로 바꿨어요.");
+}
+$("rateSlowBtn").addEventListener("click", function(){ setRateMode("slow"); });
+$("rateNormalBtn").addEventListener("click", function(){ setRateMode("normal"); });
+
+/* ================= 시작 ================= */
+loadSettings();
+applySoundUi();
+setStage("place", false);
+renderDemo();
+// 시작하자마자 카메라를 켜 봅니다 (권한 거부·카메라 없음이어도 친절 안내로 대체)
+try{ startCamera(); }catch(e){
+  showCamFallback("카메라를 켜지 못했어요", "아래 초록색 ‘📷 카메라 켜기’ 버튼을 눌러 보시거나, ‘📸 사진 찍어 안내받기’ 버튼으로 키오스크 화면을 찍어 보세요.", true);
+  setCameraUi(false);
+}
+try{
+  if (window.speechSynthesis && typeof window.speechSynthesis.getVoices === "function") window.speechSynthesis.getVoices();
+}catch(e){}
+</script>
+</body>
+</html>
